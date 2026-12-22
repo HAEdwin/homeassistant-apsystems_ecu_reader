@@ -63,6 +63,8 @@ class APsystemsSocket:
         self.reader = None
         self.writer = None
         self.last_update = None
+        self._energy_date = None
+        self._stale_energy = None
         self._lock = asyncio.Lock()
 
     async def open_socket(self, port_retries, delay=2):
@@ -246,15 +248,25 @@ class APsystemsSocket:
                 self.data["qty_of_inverters"] = self.qty_of_inverters
             if self.lifetime_energy:
                 self.data["lifetime_energy"] = self.lifetime_energy
-            # filter: Ensures yesterday’s accumulated energy is cleared at midnight,
-            #         preventing it from carrying over into the new day and preventing 
-            #         an unexpected zero value for today_energy over the course of the day.
+            # filter: Ensures yesterday’s accumulated energy is not carried over into the
+            #         new day (ECU may keep reporting it until its own reset), while still
+            #         preventing an unexpected zero value for today_energy during the day.
             now = dt_util.now()
-            self.data["today_energy"] = (
-                0 if now.hour == 0 and now.minute < 15
-                else self.today_energy or self.data.get("today_energy", 0)
-            )
-            
+            if self._energy_date != now.date():
+                # new day: remember yesterday's final value to recognise a stale ECU value
+                self._energy_date = now.date()
+                self._stale_energy = self.data.get("today_energy") or None
+                self.data["today_energy"] = 0
+
+            reported = self.today_energy
+            if self._stale_energy is not None:
+                if reported < self._stale_energy or now.hour >= 2:
+                    self._stale_energy = None  # ECU has reset (or we stop waiting)
+                else:
+                    reported = 0  # ECU still reports yesterday's value
+
+            self.data["today_energy"] = reported or self.data.get("today_energy", 0)
+
             # Add rest of the ecu data to the dictionary
             self.data["ecu_id"] = self.ecu_id
             self.data["last_update"] = self.last_update
