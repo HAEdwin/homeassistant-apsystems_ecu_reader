@@ -255,15 +255,15 @@ class APsystemsSocket:
             if self._energy_date != now.date():
                 # new day: remember yesterday's final value to recognise a stale ECU value
                 self._energy_date = now.date()
-                self._stale_energy = self.data.get("today_energy") or None
+                self._stale_energy = self.data.get("today_energy") or self._stale_energy
                 self.data["today_energy"] = 0
 
             reported = self.today_energy
             if self._stale_energy is not None:
-                if reported < self._stale_energy or now.hour >= 2:
-                    self._stale_energy = None  # ECU has reset (or we stop waiting)
+                if reported and reported != self._stale_energy:
+                    self._stale_energy = None  # ECU reports a new value
                 else:
-                    reported = 0  # ECU still reports yesterday's value
+                    reported = 0  # ECU still reports yesterday's value (or 0)
 
             self.data["today_energy"] = reported or self.data.get("today_energy", 0)
 
